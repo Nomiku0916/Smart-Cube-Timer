@@ -21,6 +21,7 @@ window.App = window.App || {};
   const btnExportRecent = document.getElementById('btn-export-recent');
   const btnExportAi = document.getElementById('btn-export-ai');
   const btnImport = document.getElementById('btn-import');
+  const btnBackupFolder = document.getElementById('btn-backup-folder');
   const btnReanalyze = document.getElementById('btn-reanalyze');
   const importFileInput = document.getElementById('import-file-input');
   const chartStatsTbody = document.getElementById('chart-stats-tbody');
@@ -66,6 +67,8 @@ window.App = window.App || {};
   // ==========================================
   const IDB_NAME = 'smart-cube-timer';
   const IDB_STORE = 'solves';
+  const IDB_SETTINGS = 'settings';
+  let backupDirHandle = null; // 保存先フォルダ（File System Access のハンドル）
   let historyCache = [];
   let storageMode = 'idb'; // 'idb' | 'local'
   let idbDb = null;
@@ -109,11 +112,14 @@ window.App = window.App || {};
 
   function idbOpen() {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(IDB_NAME, 1);
+      const req = indexedDB.open(IDB_NAME, 2);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) {
           db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(IDB_SETTINGS)) {
+          db.createObjectStore(IDB_SETTINGS);
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -127,6 +133,33 @@ window.App = window.App || {};
       const req = tx.objectStore(IDB_STORE).getAll();
       req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
       req.onerror = () => reject(req.error);
+    });
+  }
+
+  function idbGetSetting(key) {
+    return new Promise((resolve) => {
+      if (!idbDb) { resolve(null); return; }
+      try {
+        const tx = idbDb.transaction(IDB_SETTINGS, 'readonly');
+        const req = tx.objectStore(IDB_SETTINGS).get(key);
+        req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
+        req.onerror = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+  }
+
+  function idbPutSetting(key, value) {
+    return new Promise((resolve) => {
+      if (!idbDb) { resolve(); return; }
+      try {
+        const tx = idbDb.transaction(IDB_SETTINGS, 'readwrite');
+        const store = tx.objectStore(IDB_SETTINGS);
+        if (value === null || value === undefined) store.delete(key);
+        else store.put(value, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch (e) { resolve(); }
     });
   }
 
@@ -204,6 +237,8 @@ window.App = window.App || {};
       historyCache = records;
       persistedJson = new Map(records.map((r) => [r.id, JSON.stringify(r)]));
       storageMode = 'idb';
+      backupDirHandle = await idbGetSetting('backupDirHandle');
+      updateBackupFolderLabel();
     } catch (e) {
       console.error('IndexedDB が使えないため localStorage にフォールバックします', e);
       idbDb = null;
@@ -719,14 +754,129 @@ window.App = window.App || {};
   // ==========================================
   // JSONバックアップ保存・復元
   // ==========================================
-  function downloadBackupJson(records, filename) {
-    const blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' });
+  function flashButtonLabel(btn, text) {
+    if (!btn) return;
+    const orig = btn.textContent;
+    btn.textContent = text;
+    setTimeout(() => { btn.textContent = orig; }, 1600);
+  }
+
+  // 書き出しの配送：保存先フォルダが設定されていればそこへ直接書き、
+  // それ以外（未設定・権限なし・失敗時）は通常のダウンロードにする
+  async function deliverExportBlob(blob, filename, sourceBtn) {
+    if (backupDirHandle) {
+      try {
+        let perm = 'granted';
+        if (typeof backupDirHandle.queryPermission === 'function') {
+          perm = await backupDirHandle.queryPermission({ mode: 'readwrite' });
+          if (perm !== 'granted' && typeof backupDirHandle.requestPermission === 'function') {
+            perm = await backupDirHandle.requestPermission({ mode: 'readwrite' });
+          }
+        }
+        if (perm === 'granted') {
+          const fh = await backupDirHandle.getFileHandle(filename, { create: true });
+          const writable = await fh.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          flashButtonLabel(sourceBtn, '✓ フォルダに保存しました');
+          return 'folder';
+        }
+      } catch (e) {
+        console.error('フォルダへの保存に失敗したためダウンロードします', e);
+      }
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+    return 'download';
+  }
+
+  async function downloadBackupJson(records, filename, sourceBtn) {
+    const blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' });
+    return deliverExportBlob(blob, filename, sourceBtn);
+  }
+
+  // ==========================================
+  // バックアップのリマインドと保存先フォルダ
+  // ==========================================
+  const BACKUP_REMIND_KEY = 'gan_timer_last_backup_count';
+  const BACKUP_REMIND_INTERVAL = 100;
+
+  function getLastBackupCount() {
+    try {
+      const v = parseInt(localStorage.getItem(BACKUP_REMIND_KEY), 10);
+      return isFinite(v) ? v : null;
+    } catch (e) { return null; }
+  }
+
+  function setLastBackupCount(n) {
+    try { localStorage.setItem(BACKUP_REMIND_KEY, String(n)); } catch (e) {}
+  }
+
+  async function exportFullBackup() {
+    await downloadBackupJson(getHistory(), `gan-timer-backup-${backupDateStr()}.json`, btnExport);
+    setLastBackupCount(getHistory().length);
+  }
+
+  // キューブ切断時（セッションの区切り）にだけ呼ばれる。前回の
+  // バックアップから BACKUP_REMIND_INTERVAL 件たまっていたら一度だけ
+  // 聞く。「また今度」でも基準を進めるので、次に聞くのはさらに
+  // 100件後。初回は基準を置くだけで聞かない。
+  function checkBackupReminder() {
+    try {
+      const total = getHistory().length;
+      const last = getLastBackupCount();
+      if (last === null) { setLastBackupCount(total); return; }
+      if (total - last < BACKUP_REMIND_INTERVAL) return;
+      const ok = confirm(`前回のバックアップから ${total - last} ソルブが経ちました。\n今すぐバックアップ（全件保存）を取りましょうか？`);
+      setLastBackupCount(total);
+      if (ok) exportFullBackup();
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  function updateBackupFolderLabel() {
+    if (!btnBackupFolder) return;
+    if (backupDirHandle) {
+      const name = backupDirHandle.name || '';
+      const short = name.length > 14 ? name.slice(0, 14) + '…' : name;
+      btnBackupFolder.textContent = `📁 保存先: ${short}`;
+    } else {
+      btnBackupFolder.textContent = '📁 保存先フォルダ';
+    }
+  }
+
+  if (btnBackupFolder) {
+    btnBackupFolder.addEventListener('click', async () => {
+      if (typeof window.showDirectoryPicker !== 'function' || storageMode !== 'idb') {
+        alert('このブラウザでは保存先フォルダを指定できません（Chrome 132以降が必要です）。通常のダウンロードになります。');
+        return;
+      }
+      if (backupDirHandle) {
+        const change = confirm(`保存先フォルダは「${backupDirHandle.name}」です。\n[OK] 別のフォルダに変更\n[キャンセル] 解除するかどうかを聞きます`);
+        if (!change) {
+          if (confirm('保存先フォルダの設定を解除して、通常のダウンロードに戻しますか？')) {
+            backupDirHandle = null;
+            await idbPutSetting('backupDirHandle', null);
+            updateBackupFolderLabel();
+          }
+          return;
+        }
+      }
+      try {
+        const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
+        backupDirHandle = dir;
+        await idbPutSetting('backupDirHandle', dir);
+        updateBackupFolderLabel();
+        alert(`保存先フォルダを「${dir.name}」に設定しました。\n「保存」「直近を保存」「AI分析用に保存」はこのフォルダへ書き出されます。`);
+      } catch (e) {
+        // フォルダ選択をキャンセルした場合は何もしない
+      }
+    });
   }
 
   function backupDateStr() {
@@ -746,7 +896,7 @@ window.App = window.App || {};
   }
 
   btnExport.addEventListener('click', () => {
-    downloadBackupJson(getHistory(), `gan-timer-backup-${backupDateStr()}.json`);
+    exportFullBackup();
   });
 
   btnExportRecent.addEventListener('click', () => {
@@ -756,7 +906,7 @@ window.App = window.App || {};
     if (input === null) return;
     const part = pickRecentSolves(history, input);
     if (!part) { alert('1以上の件数を入力してください'); return; }
-    downloadBackupJson(part, `gan-timer-backup-${backupDateStr()}-recent${part.length}.json`);
+    downloadBackupJson(part, `gan-timer-backup-${backupDateStr()}-recent${part.length}.json`, btnExportRecent);
   });
 
   // AI分析用CSVを作る。1行=1ソルブで、フェーズごとのタイム・手数・TPSと
@@ -826,14 +976,10 @@ window.App = window.App || {};
     if (!part) { alert('1以上の件数を入力してください'); return; }
     const version = (window.App.cube && window.App.cube.APP_VERSION) || '';
     const blob = new Blob([buildAiCsv(part, version)], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = part.length < history.length
+    const filename = part.length < history.length
       ? `gan-timer-ai-${backupDateStr()}-recent${part.length}.csv`
       : `gan-timer-ai-${backupDateStr()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    deliverExportBlob(blob, filename, btnExportAi);
   });
 
   btnImport.addEventListener('click', () => {
@@ -1496,6 +1642,7 @@ window.App = window.App || {};
   window.App.stats = {
     getHistory,
     whenStorageReady,
+    checkBackupReminder,
     updateSolveCount,
     saveHistoryWithCleanup,
     saveSolve,

@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.11.29.2';
+const APP_VERSION = '2026.11.29.3';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -1290,6 +1290,7 @@ async function disconnectCube(auto) {
   if (quickConnectBtn) quickConnectBtn.disabled = false;
   hideDeviceInfo();
   hideBattery();
+  window.App.stats.checkBackupReminder();
 }
 
 // キューブのMACアドレスまわり。暗号鍵の生成にMACが必要で、ライブラリは
@@ -1379,6 +1380,7 @@ function attachCubeConnection() {
       if (quickConnectBtn) quickConnectBtn.disabled = false;
       hideDeviceInfo();
       hideBattery();
+      window.App.stats.checkBackupReminder();
     }
   });
   cubeConnection.sendCubeCommand({ type: 'REQUEST_BATTERY' }).catch(() => {});
@@ -1396,6 +1398,7 @@ connectBtn.addEventListener('click', async () => {
     if (quickConnectBtn) quickConnectBtn.disabled = false;
     hideDeviceInfo();
     hideBattery();
+    window.App.stats.checkBackupReminder();
     return;
   }
 
