@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.11.27.3';
+const APP_VERSION = '2026.11.29.1';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -14,6 +14,7 @@ const appVersionEl = document.getElementById('app-version');
 if (appVersionEl) appVersionEl.textContent = `v${APP_VERSION}`;
 const connectBtn = document.getElementById('connect-btn');
 const quickConnectBtn = document.getElementById('quick-connect-btn');
+const deviceInfoEl = document.getElementById('device-info');
 const resetBtn = document.getElementById('reset-btn');
 const settingsBtn = document.getElementById('settings-btn');
 const settingsMenu = document.getElementById('settings-menu');
@@ -1287,7 +1288,65 @@ async function disconnectCube(auto) {
   connectBtn.textContent = '接続';
   connectBtn.classList.remove('btn-disconnect');
   if (quickConnectBtn) quickConnectBtn.disabled = false;
+  hideDeviceInfo();
   hideBattery();
+}
+
+// キューブのMACアドレスまわり。暗号鍵の生成にMACが必要で、ライブラリは
+// 通常、キューブのアドバタイズ電波から自動で読み取る。読み取りに対応
+// していないブラウザ／端末では「Unable to determine cube MAC address」
+// になるため、(1) この端末に覚えたMACを返す、(2) 自動で分からなかった
+// ときだけ手入力してもらう、の2段構えをライブラリへ渡す
+// （macAddressProvider。ライブラリは最初に promptUser=false で呼び、
+// 電波からの読み取りも失敗した場合に promptUser=true で呼び直す）。
+const MAC_STORAGE_PREFIX = 'gan_cube_mac_';
+
+function normalizeMacAddress(input) {
+  if (typeof input !== 'string') return null;
+  const hex = input.replace(/[^0-9A-Fa-f]/g, '');
+  if (hex.length !== 12) return null;
+  return hex.toUpperCase().match(/.{2}/g).join(':');
+}
+
+async function cubeMacAddressProvider(device, promptUser) {
+  const name = (device && device.name) || '';
+  const key = MAC_STORAGE_PREFIX + name;
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored) return stored;
+  } catch (e) {}
+  if (!promptUser) return null;
+  const input = window.prompt(
+    'キューブのMACアドレスが自動で分かりませんでした。\n' +
+    'MACアドレスを入力すると接続できます（例: 12:34:56:78:9A:BC）。\n' +
+    '他の端末で接続できる場合は、その端末の⚙メニュー末尾に表示されます。'
+  );
+  const mac = normalizeMacAddress(input);
+  if (mac) {
+    try { localStorage.setItem(key, mac); } catch (e) {}
+    return mac;
+  }
+  return null;
+}
+
+function hideDeviceInfo() {
+  if (deviceInfoEl) deviceInfoEl.style.display = 'none';
+}
+
+// 接続が確立したら、MACをこの端末に覚え、⚙メニュー末尾に表示する
+// （他の端末で手入力が必要になったとき、ここを見て写せるように）
+function updateDeviceInfo() {
+  if (!cubeConnection) return;
+  const name = cubeConnection.deviceName || '';
+  const mac = cubeConnection.deviceMAC;
+  const hasMac = !!mac && mac !== '00:00:00:00:00:00';
+  if (hasMac && name) {
+    try { localStorage.setItem(MAC_STORAGE_PREFIX + name, mac); } catch (e) {}
+  }
+  if (deviceInfoEl) {
+    deviceInfoEl.textContent = hasMac ? `接続中: ${name} ／ MAC: ${mac}` : `接続中: ${name}`;
+    deviceInfoEl.style.display = '';
+  }
 }
 
 // 接続が確立した後の共通処理（通常接続・クイック接続の両方から使う）
@@ -1318,11 +1377,13 @@ function attachCubeConnection() {
       connectBtn.textContent = '接続';
       connectBtn.classList.remove('btn-disconnect');
       if (quickConnectBtn) quickConnectBtn.disabled = false;
+      hideDeviceInfo();
       hideBattery();
     }
   });
   cubeConnection.sendCubeCommand({ type: 'REQUEST_BATTERY' }).catch(() => {});
   lastBatteryReqMs = performance.now();
+  updateDeviceInfo();
 }
 
 connectBtn.addEventListener('click', async () => {
@@ -1333,6 +1394,7 @@ connectBtn.addEventListener('click', async () => {
     connectBtn.textContent = '接続';
     connectBtn.classList.remove('btn-disconnect');
     if (quickConnectBtn) quickConnectBtn.disabled = false;
+    hideDeviceInfo();
     hideBattery();
     return;
   }
@@ -1347,7 +1409,7 @@ connectBtn.addEventListener('click', async () => {
     connectBtn.disabled = true;
     if (quickConnectBtn) quickConnectBtn.disabled = true;
 
-    cubeConnection = await connectGanCube();
+    cubeConnection = await connectGanCube(cubeMacAddressProvider);
     attachCubeConnection();
   } catch (err) {
     cubeConnection = null;
@@ -1376,7 +1438,7 @@ async function connectGanCubeWithDevice(device) {
     throw new Error('このブラウザではクイック接続が使えません');
   }
   try {
-    return await connectGanCube();
+    return await connectGanCube(cubeMacAddressProvider);
   } finally {
     try { delete bt.requestDevice; } catch (e) {}
   }
