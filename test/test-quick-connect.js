@@ -33,7 +33,7 @@ check('許可済みが無い場合の案内がある', cubeSrc.includes('許可�
 check('requestDevice を差し替える関数がある', cubeSrc.includes('async function connectGanCubeWithDevice(device)'));
 check('差し替えが効いたか確認している', cubeSrc.includes('bt.requestDevice !== stub'));
 check('差し替えを必ず元に戻している', cubeSrc.includes('delete bt.requestDevice'));
-check('クイック接続もライブラリの connectGanCube を使う', (cubeSrc.match(/connectGanCube\(\)/g) || []).length >= 2);
+check('通常・クイック両経路が connectGanCube に MAC プロバイダを渡す', (cubeSrc.match(/connectGanCube\(cubeMacAddressProvider\)/g) || []).length === 2);
 
 check('接続後の共通処理 attachCubeConnection がある', cubeSrc.includes('function attachCubeConnection()'));
 check('attachCubeConnection が両経路から呼ばれている',
