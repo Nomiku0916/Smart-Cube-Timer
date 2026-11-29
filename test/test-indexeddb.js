@@ -22,6 +22,13 @@ check('objectStore を keyPath id で作る', statsSrc.includes("createObjectSto
 check('whenStorageReady が公開されている', statsSrc.includes('whenStorageReady,'));
 check('接続前に読み込み完了を待つ（2経路）',
   (cubeSrc.match(/await window\.App\.stats\.whenStorageReady\(\);/g) || []).length === 2);
+// 保存先フォルダ（v2026.11.29.3）
+const indexSrc = fs.readFileSync(path.join(APP, 'index.html'), 'utf8');
+check('DB バージョンは2（設定ストア追加）', statsSrc.includes('indexedDB.open(IDB_NAME, 2)'));
+check('設定ストアを作る', statsSrc.includes('createObjectStore(IDB_SETTINGS)'));
+check('フォルダ選択を使う', statsSrc.includes('window.showDirectoryPicker({ mode: \'readwrite\' })'));
+check('フォルダへ直接書き込む', statsSrc.includes('getFileHandle(filename, { create: true })') && statsSrc.includes('createWritable()'));
+check('index.html に保存先フォルダのボタンがある', indexSrc.includes('id="btn-backup-folder"'));
 
 // ---------- DOM / localStorage スタブ ----------
 const elements = {};
@@ -53,6 +60,7 @@ global.Chart = class { constructor() {} destroy() {} };
 // ---------- IndexedDB フェイク ----------
 function createFakeIndexedDB() {
   const data = new Map();
+  const settingsData = new Map();
   function request(exec) {
     const req = { result: undefined, error: null, onsuccess: null, onerror: null, onupgradeneeded: null };
     queueMicrotask(() => {
@@ -64,9 +72,13 @@ function createFakeIndexedDB() {
   const db = {
     objectStoreNames: { contains: () => true },
     createObjectStore: () => {},
-    transaction: () => {
+    transaction: (name) => {
       const tx = { oncomplete: null, onerror: null, onabort: null, error: null };
-      tx.objectStore = () => ({
+      tx.objectStore = () => (name === 'settings' ? {
+        put: (value, key) => request(() => { settingsData.set(key, value); }),
+        get: (key) => request(() => settingsData.get(key)),
+        delete: (key) => request(() => { settingsData.delete(key); })
+      } : {
         put: (rec) => request(() => { data.set(rec.id, JSON.parse(JSON.stringify(rec))); }),
         delete: (id) => request(() => { data.delete(id); }),
         getAll: () => request(() => [...data.values()].sort((a, b) => a.id - b.id).map((r) => JSON.parse(JSON.stringify(r))))
