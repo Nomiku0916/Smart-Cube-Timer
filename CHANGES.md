@@ -1,5 +1,8 @@
 # 変更履歴
 
+## v2026.11.29.2
+- 保存先を localStorage から IndexedDB へ移行（本人の決定。1日100ソルブ×1年＝3万件超でも容量で詰まらないように）。設計は「起動時に全件をメモリへ読み込み、getHistory() は従来どおり同期で返す。変更は saveHistoryWithCleanup の1か所に集約されているので、そこで前回保存分との差分だけを IndexedDB へ書く（追加・変更は put、消えた id は delete）」。既存の描画・集計コードは無変更。初回起動時に旧 localStorage のデータを自動移行（コピー後に件数を検証、旧データは切り戻し用に当面削除しない）。IndexedDB が使えない環境では localStorage へフォールバック。接続（通常・クイック）は保存層の読み込み完了を待ってから始める。navigator.storage.persist() も要求する。バックアップの復元（統合・上書き）は従来どおりで、復元先がそのまま IndexedDB になる（＝バックアップJSON→IndexedDB の変換を兼ねる）。新規テスト test-indexeddb.js（フェイク IndexedDB で移行・差分保存・削除・再読み込み優先を検証）。メモリキャッシュ方式への追随で test-retention / test-case-chart / test-mypage のシード手順を調整。
+
 ## v2026.11.29.1
 - 他端末（Android / Chrome）で接続時に「Unable to determine cube MAC address」になる問題への対策（本人の報告）。原因は、暗号鍵に必要なキューブのMACアドレスをライブラリがアドバタイズ電波から自動取得する仕組み（watchAdvertisements）が、その端末のChromeで機能しなかったこと。ライブラリの macAddressProvider の口を使い、(1) その端末に覚えたMACがあればそれを返し、(2) 自動取得も失敗したときだけ入力欄（prompt）を出して手入力できるようにした。入力したMACは端末の localStorage にキューブ名ごとに保存され、次回からは入力なしでつながる。あわせて、接続に成功したキューブのMAC（接続オブジェクトから取得可能）を自動で端末に覚え、接続中は⚙メニュー末尾に「接続中: デバイス名 ／ MAC: …」と表示するようにした（他端末で手入力が必要になったとき、つながる端末で見て写せる）。通常接続・クイック接続の両経路に適用。新規テスト test-mac-provider.js（MAC整形とプロバイダの分岐を実関数で検証）。
 

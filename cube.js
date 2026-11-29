@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.11.29.1';
+const APP_VERSION = '2026.11.29.2';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -1405,6 +1405,7 @@ connectBtn.addEventListener('click', async () => {
   }
 
   try {
+    await window.App.stats.whenStorageReady();
     updateStatus('接続中...', 'connecting');
     connectBtn.disabled = true;
     if (quickConnectBtn) quickConnectBtn.disabled = true;
@@ -1463,6 +1464,7 @@ if (quickConnectBtn) {
         quickConnectBtn.disabled = false;
         return;
       }
+      await window.App.stats.whenStorageReady();
       cubeConnection = await connectGanCubeWithDevice(device);
       attachCubeConnection();
     } catch (err) {

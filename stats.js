@@ -56,11 +56,175 @@ window.App = window.App || {};
   let expandedCaseKey = null; // ケース別グラフの展開状態（`${type}:${name}`、履歴と同じ単一展開）
 
   // ==========================================
-  // localStorage 保存・軽量化・統計計算
+  // 保存層（IndexedDB + メモリキャッシュ）
+  // 履歴は起動時に全件メモリへ読み込み、getHistory() は従来どおり
+  // 同期的に配列を返す。変更はすべて saveHistoryWithCleanup に集約
+  // されており、そこで IndexedDB へ差分だけを書き込む（追加・変更は
+  // put、消えた id は delete）。IndexedDB が使えない環境では
+  // localStorage にフォールバックする。旧 localStorage のデータは
+  // 初回起動時に自動で移行し、移行後も切り戻し用に当面残す。
   // ==========================================
+  const IDB_NAME = 'smart-cube-timer';
+  const IDB_STORE = 'solves';
+  let historyCache = [];
+  let storageMode = 'idb'; // 'idb' | 'local'
+  let idbDb = null;
+  let persistedJson = new Map(); // id -> 最後に保存できた JSON（差分検出用）
+  let persistChain = Promise.resolve();
+
   function getHistory() {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    return historyCache;
   }
+
+  function readLegacyHistory() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  // id の無い／重複した記録に id を割り当て、id 昇順に整える
+  function ensureRecordIds(records) {
+    const used = new Set();
+    let candidate = 1;
+    for (const r of records) {
+      if (!r || typeof r.id !== 'number' || !isFinite(r.id) || used.has(r.id)) {
+        let t = r && r.date ? Date.parse(r.date) : NaN;
+        if (!isFinite(t) || used.has(t)) {
+          t = candidate;
+          while (used.has(t)) t++;
+        }
+        if (r) r.id = t;
+      }
+      if (r) {
+        used.add(r.id);
+        if (r.id >= candidate) candidate = r.id + 1;
+      }
+    }
+    records.sort((a, b) => (a.id || 0) - (b.id || 0));
+    return records;
+  }
+
+  function idbOpen() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function idbLoadAll() {
+    return new Promise((resolve, reject) => {
+      const tx = idbDb.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function idbWriteBatch(records, removedIds) {
+    return new Promise((resolve, reject) => {
+      if (!idbDb) { resolve(); return; }
+      const tx = idbDb.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      for (const rec of records) store.put(rec);
+      for (const id of removedIds) store.delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB の書き込みが中断されました'));
+    });
+  }
+
+  // 前回保存できた状態との差分だけを書き込む（呼び出しは直列化される）
+  async function persistHistoryNow(history) {
+    if (!idbDb) return;
+    const changed = [];
+    const seen = new Set();
+    for (const rec of history) {
+      if (!rec || typeof rec.id !== 'number') continue;
+      seen.add(rec.id);
+      const s = JSON.stringify(rec);
+      if (persistedJson.get(rec.id) !== s) changed.push([rec, s]);
+    }
+    const removedIds = [];
+    for (const id of persistedJson.keys()) {
+      if (!seen.has(id)) removedIds.push(id);
+    }
+    if (changed.length === 0 && removedIds.length === 0) return;
+    await idbWriteBatch(changed.map((c) => c[0]), removedIds);
+    for (const [rec, s] of changed) persistedJson.set(rec.id, s);
+    for (const id of removedIds) persistedJson.delete(id);
+  }
+
+  function persistHistory(history) {
+    if (storageMode === 'local') {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+      } catch (e) {
+        console.error('履歴の保存に失敗しました', e);
+      }
+      return;
+    }
+    persistChain = persistChain
+      .then(() => persistHistoryNow(history))
+      .catch((e) => console.error('IndexedDB への保存に失敗しました', e));
+  }
+
+  async function initStorage() {
+    let idbAvailable = false;
+    try { idbAvailable = typeof indexedDB !== 'undefined' && !!indexedDB; } catch (e) { idbAvailable = false; }
+    if (!idbAvailable) {
+      storageMode = 'local';
+      historyCache = ensureRecordIds(readLegacyHistory());
+      return;
+    }
+    try {
+      idbDb = await idbOpen();
+      let records = ensureRecordIds(await idbLoadAll());
+      if (records.length === 0) {
+        const legacy = ensureRecordIds(readLegacyHistory());
+        if (legacy.length > 0) {
+          // 旧 localStorage データの自動移行。コピー後に件数を検証し、
+          // 旧データは切り戻し用に消さずに残す
+          await idbWriteBatch(legacy, []);
+          const check = await idbLoadAll();
+          if (check.length !== legacy.length) throw new Error('移行後の件数が一致しません');
+          records = legacy;
+          console.log(`履歴を IndexedDB へ移行しました（${legacy.length}件）`);
+        }
+      }
+      historyCache = records;
+      persistedJson = new Map(records.map((r) => [r.id, JSON.stringify(r)]));
+      storageMode = 'idb';
+    } catch (e) {
+      console.error('IndexedDB が使えないため localStorage にフォールバックします', e);
+      idbDb = null;
+      storageMode = 'local';
+      historyCache = ensureRecordIds(readLegacyHistory());
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist();
+      }
+    } catch (e) {}
+    updateSolveCount();
+    updateTimerStatsPanel();
+  }
+
+  const storageReadyPromise = initStorage();
+
+  function whenStorageReady() {
+    return storageReadyPromise;
+  }
+
 
   function updateSolveCount() {
     const history = getHistory();
@@ -100,7 +264,8 @@ window.App = window.App || {};
       if (history[i].timeline !== null) history[i].timeline = null;
       if (history[i].rawMoves !== undefined) history[i].rawMoves = null;
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+    historyCache = history;
+    persistHistory(history);
     updateSolveCount();
     updateTimerStatsPanel();
   }
@@ -1330,6 +1495,7 @@ window.App = window.App || {};
 
   window.App.stats = {
     getHistory,
+    whenStorageReady,
     updateSolveCount,
     saveHistoryWithCleanup,
     saveSolve,
