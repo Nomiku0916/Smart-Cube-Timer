@@ -17,9 +17,10 @@ const constMatch = statsSrc.match(/const MAX_REPLAY_COUNT = \d+;/);
 const fnMatch = statsSrc.match(/function saveHistoryWithCleanup\(history\) \{[\s\S]*?\n  \}/);
 if (!constMatch || !fnMatch) { console.error('FAIL: saveHistoryWithCleanup not found'); process.exit(1); }
 const store = {};
-const saveHistoryWithCleanup = new Function('localStorage', 'updateSolveCount', 'updateTimerStatsPanel', 'STORAGE_KEY',
+const saveHistoryWithCleanup = new Function('localStorage', 'updateSolveCount', 'updateTimerStatsPanel', 'STORAGE_KEY', 'historyCache', 'persistHistory',
   `${constMatch[0]}\n${fnMatch[0]}\nreturn saveHistoryWithCleanup;`)(
-  { setItem: (k, v) => { store[k] = v; }, getItem: () => '[]' }, () => {}, () => {}, 'gan_cube_solves_v1');
+  { setItem: (k, v) => { store[k] = v; }, getItem: () => '[]' }, () => {}, () => {}, 'gan_cube_solves_v1', null,
+  (history) => { store['gan_cube_solves_v1'] = JSON.stringify(history); });
 
 function mkRecord(i, extra = {}) {
   return {

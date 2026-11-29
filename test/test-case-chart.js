@@ -80,7 +80,7 @@ global.App = {
   }
 };
 eval(statsSrc);
-const stats = global.App.stats;
+let stats = global.App.stats;
 
 // ---------- calcCaseAo12 の仕様 ----------
 check('calcCaseAo12 が公開されている', typeof stats.calcCaseAo12 === 'function');
@@ -107,6 +107,9 @@ store['gan_cube_solves_v1'] = JSON.stringify([
   rec(3.0, 'Ua-perm', '2026-11-22T00:00:00.000Z'),
   rec(2.0, 'Ua-perm', '2026-11-23T00:00:00.000Z')
 ]);
+// 保存層がメモリキャッシュ方式になったため、シード後に再読み込みする
+eval(statsSrc);
+stats = global.App.stats;
 stats.renderAnalysisView();
 const tbody = elements['analysis-tbody'];
 check('初期表示ではグラフは開いていない', !tbody.innerHTML.includes('case-chart-row'));

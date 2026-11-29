@@ -73,7 +73,7 @@ global.App = {
   cfop: { OLL_CASES: [], PLL_ALGS: [], renderOllIcon: () => '', renderPllIcon: () => '' }
 };
 eval(statsSrc);
-const stats = global.App.stats;
+let stats = global.App.stats;
 check('renderMyPageView が関数として公開されている', typeof stats.renderMyPageView === 'function');
 
 // ---------- fixture ----------
@@ -106,6 +106,9 @@ const history = [rec(9, 16), rec(10, 20), rec(11, 17), rec(12, 19), rec(13, 18)]
 history.push({ id: nextId++, date: todayIso(14), time: 30, scramble: '', isSolvedComplete: false, cfop: null });
 store['gan_cube_solves_v1'] = JSON.stringify(history);
 
+// 保存層がメモリキャッシュ方式になったため、シード後に再読み込みする
+eval(statsSrc);
+stats = global.App.stats;
 stats.renderMyPageView();
 
 // --- プロフィール ---
@@ -151,6 +154,8 @@ check('今日ボタンで再描画されても対象は同じ5件',
 
 // --- 記録ゼロでも落ちない ---
 store['gan_cube_solves_v1'] = JSON.stringify([]);
+eval(statsSrc);
+stats = global.App.stats;
 stats.renderMyPageView();
 check('記録ゼロではペースに「分析可能な記録がありません」',
   elements['mypage-pace-tbody'].innerHTML.includes('分析可能な記録がありません'));
