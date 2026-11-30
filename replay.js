@@ -287,21 +287,55 @@ window.App = window.App || {};
     isSeeking = false;
   });
 
-  replayPrevBtn.addEventListener('click', () => {
+  function stepPrev() {
     if (!replayData) return;
     if (replayPlaying) toggleReplayPlay();
     if (replayMoveIndex > 0) {
       seekToMoveIndex(replayMoveIndex - 1);
     }
-  });
+  }
 
-  replayNextBtn.addEventListener('click', () => {
+  function stepNext() {
     if (!replayData) return;
     if (replayPlaying) toggleReplayPlay();
     if (replayMoveIndex < replayData.timeline.length) {
       seekToMoveIndex(replayMoveIndex + 1);
     }
-  });
+  }
+
+  // 長押しで連続ステップ。押した瞬間に1手ぶん動き、押し続けると
+  // 少し待ってから一定間隔で繰り返す。見た目（ボタン）は変えない。
+  // ポインター由来の click は pointerdown 側で処理済みなので、
+  // click ハンドラはキーボード操作（Enter/Space、detail=0）のときだけ動く。
+  const HOLD_DELAY_MS = 380;
+  const HOLD_INTERVAL_MS = 90;
+  function attachHoldStep(btn, stepFn) {
+    let delayTimer = null;
+    let repeatTimer = null;
+    const stopRepeat = () => {
+      if (delayTimer) { clearTimeout(delayTimer); delayTimer = null; }
+      if (repeatTimer) { clearInterval(repeatTimer); repeatTimer = null; }
+    };
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      stopRepeat();
+      stepFn();
+      delayTimer = setTimeout(() => {
+        repeatTimer = setInterval(stepFn, HOLD_INTERVAL_MS);
+      }, HOLD_DELAY_MS);
+    });
+    btn.addEventListener('pointerup', stopRepeat);
+    btn.addEventListener('pointercancel', stopRepeat);
+    btn.addEventListener('pointerleave', stopRepeat);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    btn.addEventListener('click', (e) => {
+      if (e.detail !== 0) return;
+      stepFn();
+    });
+  }
+
+  attachHoldStep(replayPrevBtn, stepPrev);
+  attachHoldStep(replayNextBtn, stepNext);
 
   replayPlayBtn.addEventListener('click', toggleReplayPlay);
 
