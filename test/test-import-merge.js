@@ -20,6 +20,7 @@ check('「直近を保存」は「バックアップ」に改名',
   indexSrc.includes('<button id="btn-export-recent" class="menu-item">📤 バックアップ</button>'));
 check('復元の確認文が新しい2択', statsSrc.includes('復元データを現在のデータに統合しますか') && statsSrc.includes('復元をやめる'));
 check('上書き復元の文言が残っていない', !statsSrc.includes('上書き復元') && !statsSrc.includes('上書きしますか'));
+check('バックアップの件数入力はデフォルト全件', statsSrc.includes("直近何件を保存しますか？（全${history.length}件）`, String(history.length))"));
 
 // ---------- スタブ ----------
 const elements = {};
