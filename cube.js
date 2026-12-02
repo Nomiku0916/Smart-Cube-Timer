@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.12.02.2';
+const APP_VERSION = '2026.12.02.3';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -1271,20 +1271,21 @@ if (inspectionRow) inspectionRow.addEventListener('click', (e) => e.stopPropagat
 document.addEventListener('pointerdown', () => ensureAudioContext());
 
 let lastBatteryReqMs = 0;       // 最後にREQUEST_BATTERYを送った時刻
-let autoDisconnectNotice = false; // 自動切断したことを切断イベント側の表示に伝える
+let autoDisconnectNotice = null; // 自動切断の理由文。切断イベント側の表示に使う
 
 function hideBattery() {
   if (batteryDisplayEl) batteryDisplayEl.style.display = 'none';
 }
 
-// 能動的な切断（自動切断用）。手動切断は接続ボタンの処理が従来どおり行う
-async function disconnectCube(auto) {
+// 能動的な切断（自動切断用）。reason は自動切断の理由文（手動相当は null）。
+// 手動切断は接続ボタンの処理が従来どおり行う
+async function disconnectCube(reason) {
   if (!cubeConnection) return;
-  if (auto) autoDisconnectNotice = true;
+  if (reason) autoDisconnectNotice = reason;
   const conn = cubeConnection;
   cubeConnection = null;
   try { await conn.disconnect(); } catch (e) {}
-  updateStatus(auto ? '無操作のため自動切断しました' : '未接続', 'disconnected');
+  updateStatus(reason || '未接続', 'disconnected');
   connectBtn.textContent = '接続';
   connectBtn.classList.remove('btn-disconnect');
   if (quickConnectBtn) quickConnectBtn.disabled = false;
@@ -1373,8 +1374,8 @@ function attachCubeConnection() {
     } else if (event.type === 'DISCONNECT') {
       cubeConnection = null;
       lastMoveSerial = -1;
-      updateStatus(autoDisconnectNotice ? '無操作のため自動切断しました' : '切断されました', 'disconnected');
-      autoDisconnectNotice = false;
+      updateStatus(autoDisconnectNotice || '切断されました', 'disconnected');
+      autoDisconnectNotice = null;
       connectBtn.textContent = '接続';
       connectBtn.classList.remove('btn-disconnect');
       if (quickConnectBtn) quickConnectBtn.disabled = false;
@@ -1523,9 +1524,21 @@ setInterval(() => {
   // から）設定時間を過ぎていたら、つなぎっぱなし防止のため切断する
   if (autoDisconnectMin > 0 && appState !== 'SOLVING' &&
       lastMoveArrivalMs > 0 && now - lastMoveArrivalMs > autoDisconnectMin * 60000) {
-    disconnectCube(true);
+    disconnectCube('無操作のため自動切断しました');
   }
 }, 1000);
+
+// 画面が消えたら（スリープ／アプリ切り替え）その場で切断する。
+// スリープ中はプログラム自体が止まるため、消えた瞬間に切るのが唯一確実。
+// 猶予（バッファ）は置かない仕様（2026-12-02 本人の決定：アプリ切り替えで
+// 切れてしまうのも許容）。ソルブ中でも切る（画面が消えた時点でそのソルブは
+// 継続できず、放置すると復帰後の手で異常な記録が残り得るため）
+function disconnectOnHidden() {
+  if (document.visibilityState !== 'hidden') return;
+  if (!cubeConnection) return;
+  disconnectCube('画面オフのため自動切断しました');
+}
+document.addEventListener('visibilitychange', disconnectOnHidden);
 
 // 公開API
 window.App.cube = {
