@@ -17,7 +17,6 @@ window.App = window.App || {};
   const filterPllClear = document.getElementById('filter-pll-clear');
   const filterResetBtn = document.getElementById('filter-reset-btn');
   const filterCountInfoEl = document.getElementById('filter-count-info');
-  const btnExport = document.getElementById('btn-export');
   const btnExportRecent = document.getElementById('btn-export-recent');
   const btnExportAi = document.getElementById('btn-export-ai');
   const btnImport = document.getElementById('btn-import');
@@ -817,7 +816,7 @@ window.App = window.App || {};
   }
 
   async function exportFullBackup() {
-    await downloadBackupJson(getHistory(), `gan-timer-backup-${backupDateStr()}.json`, btnExport);
+    await downloadBackupJson(getHistory(), `gan-timer-backup-${backupDateStr()}.json`, null);
     setLastBackupCount(getHistory().length);
   }
 
@@ -894,10 +893,6 @@ window.App = window.App || {};
     if (!Number.isFinite(count) || count < 1) return null;
     return history.slice(-Math.min(count, history.length));
   }
-
-  btnExport.addEventListener('click', () => {
-    exportFullBackup();
-  });
 
   btnExportRecent.addEventListener('click', () => {
     const history = getHistory();
@@ -997,20 +992,14 @@ window.App = window.App || {};
         const imported = JSON.parse(ev.target.result);
         if (!Array.isArray(imported)) throw new Error('Invalid format');
 
-        const merge = confirm('現在のデータに統合しますか？\n\n[OK] ＝ 重複を除外して統合\n[キャンセル] ＝ 現在のデータを上書き復元');
-        if (merge) {
-          const current = getHistory();
-          const existingIds = new Set(current.map((item) => item.id));
-          const merged = [...current, ...imported.filter((item) => !existingIds.has(item.id))];
-          merged.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-          saveHistoryWithCleanup(merged);
-          alert(`${imported.length}件のバックアップを統合しました。`);
-        } else {
-          if (confirm('本当に現在のデータをすべて上書きしますか？')) {
-            saveHistoryWithCleanup(imported);
-            alert(`${imported.length}件のデータを復元しました。`);
-          }
-        }
+        const merge = confirm('復元データを現在のデータに統合しますか？\n\n[OK] ＝ 重複を除外して統合\n[キャンセル] ＝ 復元をやめる');
+        if (!merge) return;
+        const current = getHistory();
+        const existingIds = new Set(current.map((item) => item.id));
+        const merged = [...current, ...imported.filter((item) => !existingIds.has(item.id))];
+        merged.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+        saveHistoryWithCleanup(merged);
+        alert(`${imported.length}件のバックアップを統合しました。`);
         renderHistoryView();
       } catch (err) {
         alert('バックアップファイルの読み込みに失敗しました。');
