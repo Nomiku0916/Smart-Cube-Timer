@@ -897,7 +897,7 @@ window.App = window.App || {};
   btnExportRecent.addEventListener('click', () => {
     const history = getHistory();
     if (history.length === 0) { alert('保存できる記録がありません'); return; }
-    const input = prompt(`直近何件を保存しますか？（全${history.length}件）`, '20');
+    const input = prompt(`直近何件を保存しますか？（全${history.length}件）`, String(history.length));
     if (input === null) return;
     const part = pickRecentSolves(history, input);
     if (!part) { alert('1以上の件数を入力してください'); return; }
