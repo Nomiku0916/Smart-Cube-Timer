@@ -17,6 +17,11 @@ window.App = window.App || {};
   const filterPllClear = document.getElementById('filter-pll-clear');
   const filterResetBtn = document.getElementById('filter-reset-btn');
   const filterCountInfoEl = document.getElementById('filter-count-info');
+  const filterPinnedBtn = document.getElementById('filter-pinned-btn');
+  const filterOllModeInc = document.getElementById('filter-oll-mode-inc');
+  const filterOllModeExc = document.getElementById('filter-oll-mode-exc');
+  const filterPllModeInc = document.getElementById('filter-pll-mode-inc');
+  const filterPllModeExc = document.getElementById('filter-pll-mode-exc');
   const btnExportRecent = document.getElementById('btn-export-recent');
   const btnExportAi = document.getElementById('btn-export-ai');
   const btnImport = document.getElementById('btn-import');
@@ -43,6 +48,9 @@ window.App = window.App || {};
   let expandedSolveId = null;
   let filterOllSet = new Set();
   let filterPllSet = new Set();
+  let filterOllExclude = false; // true のとき選択したOLLを「除く」
+  let filterPllExclude = false; // true のとき選択したPLLを「除く」
+  let filterPinnedOnly = false; // 📌保護したソルブのみ表示
   let filterPopulated = false;
   let chartInstance = null;
   let chartResetBound = false;
@@ -404,18 +412,33 @@ window.App = window.App || {};
   // 絞り込みの一致判定。同カテゴリ内は OR（どれか1つに一致）、
   // OLL と PLL の間は AND。OLL は 2Look の2手目（collName）でも一致させる。
   // 空の集合はそのカテゴリでは絞らない。
-  function matchesFilters(cfop, ollSet, pllSet) {
+  // 除外モード（ollExclude / pllExclude）のときは、選択したものに
+  // 一致するものを弾く（例：PLL Skip だけを除きたい、が1つ選ぶだけで済む）
+  function matchesFilters(cfop, ollSet, pllSet, ollExclude = false, pllExclude = false) {
     const c = cfop || {};
-    if (ollSet && ollSet.size > 0 && !ollSet.has(c.ollName) && !ollSet.has(c.collName)) return false;
-    if (pllSet && pllSet.size > 0 && !pllSet.has(c.pllName)) return false;
+    if (ollSet && ollSet.size > 0) {
+      const hit = ollSet.has(c.ollName) || ollSet.has(c.collName);
+      if (ollExclude ? hit : !hit) return false;
+    }
+    if (pllSet && pllSet.size > 0) {
+      const hit = pllSet.has(c.pllName);
+      if (pllExclude ? hit : !hit) return false;
+    }
     return true;
   }
 
   function updateFilterButtons() {
-    filterOllBtn.textContent = `OLL${filterOllSet.size > 0 ? `（${filterOllSet.size}）` : ''} ▾`;
-    filterPllBtn.textContent = `PLL${filterPllSet.size > 0 ? `（${filterPllSet.size}）` : ''} ▾`;
-    filterOllBtn.classList.toggle('active', filterOllSet.size > 0);
-    filterPllBtn.classList.toggle('active', filterPllSet.size > 0);
+    filterOllBtn.textContent = `OLL${filterOllSet.size > 0 ? `（${filterOllExclude ? '除外' : ''}${filterOllSet.size}）` : ''} ▾`;
+    filterPllBtn.textContent = `PLL${filterPllSet.size > 0 ? `（${filterPllExclude ? '除外' : ''}${filterPllSet.size}）` : ''} ▾`;
+    filterOllBtn.classList.toggle('active', filterOllSet.size > 0 && !filterOllExclude);
+    filterPllBtn.classList.toggle('active', filterPllSet.size > 0 && !filterPllExclude);
+    filterOllBtn.classList.toggle('exclude-active', filterOllSet.size > 0 && filterOllExclude);
+    filterPllBtn.classList.toggle('exclude-active', filterPllSet.size > 0 && filterPllExclude);
+    filterPinnedBtn.classList.toggle('active', filterPinnedOnly);
+    filterOllModeInc.classList.toggle('active', !filterOllExclude);
+    filterOllModeExc.classList.toggle('active', filterOllExclude);
+    filterPllModeInc.classList.toggle('active', !filterPllExclude);
+    filterPllModeExc.classList.toggle('active', filterPllExclude);
   }
 
   function buildFilterList(listEl, names, set) {
@@ -468,9 +491,32 @@ window.App = window.App || {};
   filterOllClear.addEventListener('click', () => clearFilterSet(filterOllList, filterOllSet));
   filterPllClear.addEventListener('click', () => clearFilterSet(filterPllList, filterPllSet));
 
+  function setFilterMode(which, exclude) {
+    if (which === 'oll') filterOllExclude = exclude;
+    else filterPllExclude = exclude;
+    updateFilterButtons();
+    expandedSolveId = null;
+    renderHistoryView();
+  }
+
+  filterOllModeInc.addEventListener('click', () => setFilterMode('oll', false));
+  filterOllModeExc.addEventListener('click', () => setFilterMode('oll', true));
+  filterPllModeInc.addEventListener('click', () => setFilterMode('pll', false));
+  filterPllModeExc.addEventListener('click', () => setFilterMode('pll', true));
+
+  filterPinnedBtn.addEventListener('click', () => {
+    filterPinnedOnly = !filterPinnedOnly;
+    updateFilterButtons();
+    expandedSolveId = null;
+    renderHistoryView();
+  });
+
   filterResetBtn.addEventListener('click', () => {
     filterOllSet.clear();
     filterPllSet.clear();
+    filterOllExclude = false;
+    filterPllExclude = false;
+    filterPinnedOnly = false;
     document.querySelectorAll('.filter-list input[type="checkbox"]').forEach((cb) => { cb.checked = false; });
     updateFilterButtons();
     expandedSolveId = null;
@@ -527,8 +573,9 @@ window.App = window.App || {};
       if (t >= latestTime) { latestTime = t; latestId = item.id; }
     }
 
-    const isFiltered = filterOllSet.size > 0 || filterPllSet.size > 0;
-    const filtered = history.filter((item) => matchesFilters(item.cfop, filterOllSet, filterPllSet));
+    const isFiltered = filterOllSet.size > 0 || filterPllSet.size > 0 || filterPinnedOnly;
+    const filtered = history.filter((item) => (!filterPinnedOnly || item.pinned) &&
+      matchesFilters(item.cfop, filterOllSet, filterPllSet, filterOllExclude, filterPllExclude));
 
     if (isFiltered) {
       filterCountInfoEl.textContent = `該当: ${filtered.length}件 / 全${history.length}件`;
