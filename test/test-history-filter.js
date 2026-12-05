@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const statsSrc = fs.readFileSync(path.join(__dirname, '..', 'stats.js'), 'utf8');
-const m = statsSrc.match(/function matchesFilters\(cfop, ollSet, pllSet\) \{[\s\S]*?\n  \}/);
+const m = statsSrc.match(/function matchesFilters\(cfop, ollSet, pllSet, ollExclude = false, pllExclude = false\) \{[\s\S]*?\n  \}/);
 if (!m) { console.error('FAIL: matchesFilters not found in stats.js'); process.exit(1); }
 const matchesFilters = new Function(`${m[0]}\nreturn matchesFilters;`)();
 
@@ -34,6 +34,14 @@ check('OLLとPLLはAND', matchesFilters(sune, S('OLL #27'), S('Ga-perm')) === fa
 check('cfopが無くても落ちない（集合が空なら通過）', matchesFilters(null, S(), S()) === true);
 check('cfopが無いと名前では一致しない', matchesFilters(undefined, S('OLL #27'), S()) === false);
 check('Skipも名前として選べる', matchesFilters({ ollName: 'OLL Skip', pllName: 'PLL Skip' }, S('OLL Skip'), S('PLL Skip')) === true);
+check('除外モード：PLL Skipだけ除く', matchesFilters(sune, S(), S('PLL Skip'), false, true) === true &&
+  matchesFilters({ ollName: 'OLL #27', collName: 'OLL #27', pllName: 'PLL Skip' }, S(), S('PLL Skip'), false, true) === false);
+check('除外モード：OLLはcollName一致でも除外される', matchesFilters(twoLook, S('OLL #27'), S(), true, false) === false &&
+  matchesFilters(anti, S('OLL #27'), S(), true, false) === true);
+check('除外モードでも空の集合は絞らない', matchesFilters(sune, S(), S(), true, true) === true);
+check('含む側と除く側の併用（OLL含む×PLL除く）',
+  matchesFilters(sune, S('OLL #27'), S('PLL Skip'), false, true) === true &&
+  matchesFilters(anti, S('OLL #27'), S('PLL Skip'), false, true) === false);
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);
