@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.12.07.1';
+const APP_VERSION = '2026.12.07.2';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -1442,6 +1442,30 @@ connectBtn.addEventListener('click', async () => {
 // 取得（watchAdvertisements）もデバイスに対して動くため、通常接続と
 // 同じ経路で接続が完了する。差し替えは接続試行の間だけ有効で、
 // 終わったら必ず元に戻す（delete で標準のメソッドを再び見せる）。
+// クイック接続の前に、そのキューブの電波を短時間スキャンして「近くに
+// いる」ことを Chrome に認識させる。ページを開いた直後は、許可済みでも
+// Chrome がまだ電波を見ていないため、直接つなぐと
+// 「Bluetooth Device is no longer in range」になる（通常接続のダイアログは
+// 開くときにスキャンするので、その後はクイック接続も使える、という挙動）。
+// 電波を捕まえたら true、タイムアウトや未対応なら false を返す
+// （false でも接続自体は試す。未対応環境では従来どおりになる）
+async function primeDeviceAvailability(device, timeoutMs = 5000) {
+  if (!device || typeof device.watchAdvertisements !== 'function') return false;
+  const seen = new Promise((resolve) => {
+    const onAdv = () => { cleanup(); resolve(true); };
+    const timer = setTimeout(() => { cleanup(); resolve(false); }, timeoutMs);
+    const cleanup = () => {
+      clearTimeout(timer);
+      try { device.removeEventListener('advertisementreceived', onAdv); } catch (e) {}
+    };
+    device.addEventListener('advertisementreceived', onAdv);
+  });
+  try { await device.watchAdvertisements(); } catch (e) { return false; }
+  const ok = await seen;
+  try { device.unwatchAdvertisements(); } catch (e) {}
+  return ok;
+}
+
 async function connectGanCubeWithDevice(device, provider = cubeMacAddressProvider) {
   const bt = navigator.bluetooth;
   const stub = async () => device;
@@ -1483,6 +1507,7 @@ if (quickConnectBtn) {
       for (const device of candidates) {
         try {
           updateStatus(`クイック接続中...（${device.name || 'キューブ'}）`, 'connecting');
+          await primeDeviceAvailability(device);
           cubeConnection = await connectGanCubeWithDevice(device, cubeMacAddressProviderNoPrompt);
           attachCubeConnection();
           return;
