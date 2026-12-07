@@ -30,10 +30,18 @@ check('未対応ブラウザを判定している', cubeSrc.includes("typeof nav
 check('デバイス名の接頭辞でキューブを選んでいる', cubeSrc.includes('/^(GAN|MG|AiCube)/'));
 check('許可済みが無い場合の案内がある', cubeSrc.includes('許可済みのキューブが見つかりません'));
 
-check('requestDevice を差し替える関数がある', cubeSrc.includes('async function connectGanCubeWithDevice(device)'));
+check('requestDevice を差し替える関数がある', cubeSrc.includes('async function connectGanCubeWithDevice(device, provider = cubeMacAddressProvider)'));
+check('候補を順番に全部試す', cubeSrc.includes('for (const device of candidates)'));
+check('試行中はMAC手入力を求めない', cubeSrc.includes('async function cubeMacAddressProviderNoPrompt(device)') &&
+  cubeSrc.includes('connectGanCubeWithDevice(device, cubeMacAddressProviderNoPrompt)'));
+check('ステータスが省略されず全文表示される', (() => {
+  const i = indexSrc.indexOf('.status-badge {');
+  const block = i === -1 ? '' : indexSrc.slice(i, i + 500);
+  return block.includes('white-space: normal') && !block.includes('text-overflow: ellipsis');
+})());
 check('差し替えが効いたか確認している', cubeSrc.includes('bt.requestDevice !== stub'));
 check('差し替えを必ず元に戻している', cubeSrc.includes('delete bt.requestDevice'));
-check('通常・クイック両経路が connectGanCube に MAC プロバイダを渡す', (cubeSrc.match(/connectGanCube\(cubeMacAddressProvider\)/g) || []).length === 2);
+check('通常経路が connectGanCube に MAC プロバイダを渡す', cubeSrc.includes('connectGanCube(cubeMacAddressProvider)'));
 
 check('接続後の共通処理 attachCubeConnection がある', cubeSrc.includes('function attachCubeConnection()'));
 check('attachCubeConnection が両経路から呼ばれている',

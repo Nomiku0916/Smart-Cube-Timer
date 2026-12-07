@@ -26,7 +26,8 @@ check('cube.js にプロバイダがある', cubeSrc.includes('async function cu
 check('保存キーの接頭辞がある', cubeSrc.includes("const MAC_STORAGE_PREFIX = 'gan_cube_mac_';"));
 check('promptUser=false では入力を求めない分岐がある', cubeSrc.includes('if (!promptUser) return null;'));
 check('通常・クイック両経路がプロバイダを渡す',
-  (cubeSrc.match(/connectGanCube\(cubeMacAddressProvider\)/g) || []).length === 2);
+  cubeSrc.includes('connectGanCube(cubeMacAddressProvider)') &&
+  cubeSrc.includes('provider = cubeMacAddressProvider'));
 check('接続後に MAC を覚えて表示する', cubeSrc.includes('function updateDeviceInfo()') && cubeSrc.includes('updateDeviceInfo();'));
 check('切断時にデバイス情報を隠す', (cubeSrc.match(/hideDeviceInfo\(\);/g) || []).length >= 3);
 check('index.html にデバイス情報の表示欄がある', indexSrc.includes('id="device-info"'));
