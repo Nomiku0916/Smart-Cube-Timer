@@ -32,6 +32,10 @@ check('許可済みが無い場合の案内がある', cubeSrc.includes('許可�
 
 check('requestDevice を差し替える関数がある', cubeSrc.includes('async function connectGanCubeWithDevice(device, provider = cubeMacAddressProvider)'));
 check('候補を順番に全部試す', cubeSrc.includes('for (const device of candidates)'));
+check('接続前に電波スキャンで在席確認する', cubeSrc.includes('async function primeDeviceAvailability(device') &&
+  cubeSrc.includes('device.watchAdvertisements()') &&
+  cubeSrc.includes("device.addEventListener('advertisementreceived', onAdv)") &&
+  cubeSrc.includes('await primeDeviceAvailability(device);'));
 check('試行中はMAC手入力を求めない', cubeSrc.includes('async function cubeMacAddressProviderNoPrompt(device)') &&
   cubeSrc.includes('connectGanCubeWithDevice(device, cubeMacAddressProviderNoPrompt)'));
 check('ステータスが省略されず全文表示される', (() => {
