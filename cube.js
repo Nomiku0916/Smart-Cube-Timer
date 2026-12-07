@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.12.05.1';
+const APP_VERSION = '2026.12.07.1';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -1331,6 +1331,13 @@ async function cubeMacAddressProvider(device, promptUser) {
   return null;
 }
 
+// クイック接続の試行用プロバイダ。MAC が分からなくても手入力は求めず
+// null を返して失敗扱いにし、次の候補へ進ませる（手元にない個体で
+// 入力欄が開く事故を防ぐ）
+async function cubeMacAddressProviderNoPrompt(device) {
+  return cubeMacAddressProvider(device, false);
+}
+
 function hideDeviceInfo() {
   if (deviceInfoEl) deviceInfoEl.style.display = 'none';
 }
@@ -1435,7 +1442,7 @@ connectBtn.addEventListener('click', async () => {
 // 取得（watchAdvertisements）もデバイスに対して動くため、通常接続と
 // 同じ経路で接続が完了する。差し替えは接続試行の間だけ有効で、
 // 終わったら必ず元に戻す（delete で標準のメソッドを再び見せる）。
-async function connectGanCubeWithDevice(device) {
+async function connectGanCubeWithDevice(device, provider = cubeMacAddressProvider) {
   const bt = navigator.bluetooth;
   const stub = async () => device;
   bt.requestDevice = stub;
@@ -1443,7 +1450,7 @@ async function connectGanCubeWithDevice(device) {
     throw new Error('このブラウザではクイック接続が使えません');
   }
   try {
-    return await connectGanCube(cubeMacAddressProvider);
+    return await connectGanCube(provider);
   } finally {
     try { delete bt.requestDevice; } catch (e) {}
   }
@@ -1461,16 +1468,30 @@ if (quickConnectBtn) {
       connectBtn.disabled = true;
       quickConnectBtn.disabled = true;
       const devices = await navigator.bluetooth.getDevices();
-      const device = (devices || []).find((d) => /^(GAN|MG|AiCube)/.test(d.name || ''));
-      if (!device) {
+      const candidates = (devices || []).filter((d) => /^(GAN|MG|AiCube)/.test(d.name || ''));
+      if (candidates.length === 0) {
         updateStatus('許可済みのキューブが見つかりません。先に通常の「接続」で一度つないでください', 'error');
         connectBtn.disabled = false;
         quickConnectBtn.disabled = false;
         return;
       }
       await window.App.stats.whenStorageReady();
-      cubeConnection = await connectGanCubeWithDevice(device);
-      attachCubeConnection();
+      // 許可済みが複数ある場合（例：i4 と i Carry E の両方を許可済み）に、
+      // 手元にない方を掴んで失敗することがあるため、候補を順番に全部試す。
+      // 試行中は MAC の手入力を求めない（外れた個体で入力欄が開く事故防止）
+      let lastErr = null;
+      for (const device of candidates) {
+        try {
+          updateStatus(`クイック接続中...（${device.name || 'キューブ'}）`, 'connecting');
+          cubeConnection = await connectGanCubeWithDevice(device, cubeMacAddressProviderNoPrompt);
+          attachCubeConnection();
+          return;
+        } catch (err) {
+          lastErr = err;
+          cubeConnection = null;
+        }
+      }
+      throw lastErr || new Error('接続できませんでした');
     } catch (err) {
       cubeConnection = null;
       updateStatus(`エラー: ${err.message || err}`, 'error');
