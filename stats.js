@@ -612,7 +612,8 @@ window.App = window.App || {};
       const badges =
         (isLatest ? '<span class="latest-badge">最新</span>' : '') +
         (isIncomplete ? '<span class="analysis-na">分析不可</span>' : (item.tailRecoveredMoves > 0 ? '<span class="repaired-badge">補完</span>' : '')) +
-        (item.pinned ? '<span class="pin-badge" title="保護中：データは削除されません">📌</span>' : '');
+        (item.pinned ? '<span class="pin-badge" title="保護中：データは削除されません">📌</span>' : '') +
+        (item.freeScramble ? '<span class="free-badge">フリー</span>' : '');
 
       const tr = document.createElement('tr');
       tr.className = 'history-row' + (isExpanded ? ' selected' : '') + (isIncomplete ? ' incomplete-solve' : '');

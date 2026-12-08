@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.12.07.2';
+const APP_VERSION = '2026.12.08.1';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -21,6 +21,8 @@ const settingsMenu = document.getElementById('settings-menu');
 const batteryDisplayEl = document.getElementById('battery-display');
 const autodisconnectSelect = document.getElementById('autodisconnect-select');
 const inspectionSelect = document.getElementById('inspection-select');
+const freeScrambleSelect = document.getElementById('free-scramble-select');
+const freeInspectionBtn = document.getElementById('free-inspection-btn');
 const tabTimerBtn = document.getElementById('tab-timer');
 const tabHistoryBtn = document.getElementById('tab-history');
 const tabChartBtn = document.getElementById('tab-chart');
@@ -66,6 +68,61 @@ let gestureInvalid = false;
 let startTime = 0;
 let timerInterval = null;
 let solveStartState = null;
+
+// フリースクランブル用：接続後に観測した全ての手のジャーナル。
+// 「最後に揃った状態だった位置」からの手列が、そのまま今の形を作る
+// スクランブルになる（記録・分析・リプレイが通常と全く同じに回る）
+let moveJournal = [];
+let lastSolvedJournalIdx = -1; // ジャーナル上で最後に揃っていた位置
+let journalBroken = true;      // FACELETS補正などで経路が途切れたら true
+let freeSolveActive = false;   // フリー由来のREADY／SOLVINGか
+
+function noteMoveForJournal(move, wasSolvedBefore) {
+  if (wasSolvedBefore) {
+    lastSolvedJournalIdx = moveJournal.length;
+    journalBroken = false;
+  }
+  moveJournal.push(move);
+  if (moveJournal.length > 1000) {
+    moveJournal = moveJournal.slice(-500);
+    lastSolvedJournalIdx = -1;
+    journalBroken = true;
+  }
+}
+
+// FACELETS同期で追跡状態が実状態に直されたときに呼ぶ。揃った状態への
+// 同期なら経路の起点にでき、それ以外への補正は経路の途切れを意味する
+function noteJournalSync() {
+  if (isCubeSolvedArray(cubeState)) {
+    lastSolvedJournalIdx = moveJournal.length;
+    journalBroken = false;
+  } else {
+    journalBroken = true;
+  }
+}
+
+// 今の形を作る手列（揃った状態からの手）。分からなければ null
+function getFreeStartPath() {
+  if (journalBroken || lastSolvedJournalIdx < 0) return null;
+  return moveJournal.slice(lastSolvedJournalIdx);
+}
+
+// 揃うまで2手以内かどうか（正式なスクランブルと同様に開始不可にする）
+const FREE_GUARD_MOVES = ['U', "U'", 'U2', 'D', "D'", 'D2', 'F', "F'", 'F2', 'B', "B'", 'B2', 'R', "R'", 'R2', 'L', "L'", 'L2'];
+function isWithinTwoMovesOfSolved(state) {
+  if (isCubeSolvedArray(state)) return true;
+  for (const m1 of FREE_GUARD_MOVES) {
+    const s1 = new Uint8Array(state);
+    applyMoveToArray(s1, m1);
+    if (isCubeSolvedArray(s1)) return true;
+    for (const m2 of FREE_GUARD_MOVES) {
+      const s2 = new Uint8Array(s1);
+      applyMoveToArray(s2, m2);
+      if (isCubeSolvedArray(s2)) return true;
+    }
+  }
+  return false;
+}
 let solveTimeline = [];
 let lastSolveData = null;
 
@@ -254,6 +311,103 @@ function applyInspectionLimitSetting(enabled) {
       timerDisplayEl.textContent = '0.00';
     }
   }
+}
+
+// ==========================================
+// フリースクランブルモード
+// ==========================================
+// 好きな形からソルブを始めるモード（⚙メニューで通常と切り替え）。
+// 待機状態（FREE）ではスクランブル照合をせず、画面のボタンで
+// インスペクション（READY）へ入り、最初の手でタイマーが始まる
+const FREE_SCRAMBLE_KEY = 'gan_cube_free_scramble';
+let freeScrambleEnabled = false;
+try { if (localStorage.getItem(FREE_SCRAMBLE_KEY) === '1') freeScrambleEnabled = true; } catch (e) {}
+
+function updateFreeModeUI() {
+  if (freeInspectionBtn) freeInspectionBtn.style.display = freeScrambleEnabled ? '' : 'none';
+  if (nextScrambleBtn) nextScrambleBtn.style.display = freeScrambleEnabled ? 'none' : '';
+}
+
+function renderFreeScramble() {
+  scrambleMovesEl.innerHTML = '';
+  const span = document.createElement('span');
+  span.textContent = 'フリー：好きな形から始められます';
+  scrambleMovesEl.appendChild(span);
+  correctionGuideEl.textContent = '';
+}
+
+// フリーの待機状態に入る（通常スクランブルの generateNewScramble に相当）
+function enterFreeMode() {
+  freeSolveActive = false;
+  if (freeInspectionBtn) freeInspectionBtn.textContent = 'インスペクション開始';
+  cfopPanelEl.style.display = 'none';
+  totalStatsEl.style.display = 'none';
+  replayStartBtn.style.display = 'none';
+  deleteLastBtn.style.display = 'none';
+  gestureHintEl.style.display = 'none';
+  stopTimer();
+  timerDisplayEl.textContent = '0.00';
+  setAppState('FREE');
+  renderFreeScramble();
+  updateFreeModeUI();
+}
+
+function applyFreeScrambleSetting(enabled) {
+  freeScrambleEnabled = enabled;
+  try { localStorage.setItem(FREE_SCRAMBLE_KEY, enabled ? '1' : '0'); } catch (e) {}
+  updateFreeModeUI();
+  if (enabled) {
+    if (appState === 'SCRAMBLE' || appState === 'SOLVED' ||
+        (appState === 'READY' && !freeSolveActive)) {
+      enterFreeMode();
+    }
+  } else {
+    if (appState === 'FREE' || (appState === 'READY' && freeSolveActive)) {
+      freeSolveActive = false;
+      generateNewScramble();
+    }
+  }
+}
+
+if (typeof freeScrambleSelect !== 'undefined' && freeScrambleSelect) {
+  freeScrambleSelect.value = freeScrambleEnabled ? '1' : '0';
+  freeScrambleSelect.addEventListener('change', () => {
+    applyFreeScrambleSetting(freeScrambleSelect.value === '1');
+  });
+}
+const freeScrambleRow = typeof document !== 'undefined' ? document.getElementById('free-scramble-row') : null;
+if (freeScrambleRow) freeScrambleRow.addEventListener('click', (e) => e.stopPropagation());
+
+if (typeof freeInspectionBtn !== 'undefined' && freeInspectionBtn) {
+  freeInspectionBtn.addEventListener('click', () => {
+    if (!freeScrambleEnabled) return;
+    if (appState === 'READY' && freeSolveActive) {
+      // インスペクションをやめてフリーの待機に戻る
+      enterFreeMode();
+      return;
+    }
+    if (appState !== 'FREE' && appState !== 'SOLVED') return;
+    if (!cubeConnection) {
+      updateStatus('キューブに接続してください', 'error');
+      return;
+    }
+    const path = getFreeStartPath();
+    if (!path) {
+      updateStatus('開始時の形を記録できないため始められません。一度揃えてから崩してください', 'error');
+      return;
+    }
+    if (isWithinTwoMovesOfSolved(cubeState)) {
+      updateStatus('揃うまで2手以内の形からはスタートできません', 'error');
+      return;
+    }
+    // この手列をこのソルブのスクランブルとして記録する（分析・
+    // リプレイ・再解析が通常ソルブと全く同じに回る）
+    scrambleMoves = path.slice();
+    freeSolveActive = true;
+    readySerial = lastMoveSerial >= 0 ? lastMoveSerial : null;
+    freeInspectionBtn.textContent = 'やめる';
+    setAppState('READY');
+  });
 }
 
 // ==========================================
@@ -779,6 +933,8 @@ function resetCubeState() {
 }
 
 function generateNewScramble(keepMoves = false) {
+  // フリーモード中は通常スクランブルを作らず、フリーの待機へ戻る
+  if (freeScrambleEnabled) { enterFreeMode(); return; }
   // keepMoves=true のときは表示中のスクランブルをそのままに、現在の
   // cubeState を起点として期待状態列だけを作り直す（状態リセット用）
   if (!keepMoves || !scrambleMoves || scrambleMoves.length === 0) {
@@ -893,6 +1049,7 @@ function handleMove(move, ev) {
 
   const nowMs = performance.now();
   const wasSolvedBefore = isCubeSolvedArray(cubeState);
+  noteMoveForJournal(move, wasSolvedBefore);
   lastMoveArrivalMs = nowMs;
 
   // イベントのメタデータ（キューブ時刻・serial）を取り込む
@@ -1037,6 +1194,9 @@ function finalizeSolve(fallbackTimeSec, fromVerdict = false) {
   solvedBuffer = null;
   solvedBufferAt = 0;
   solvedVerdictSerial = null;
+  // 完成したので、フリー用の経路の起点はここ（ジャーナルの末尾）に移る
+  lastSolvedJournalIdx = moveJournal.length;
+  journalBroken = false;
   // FACELETSの「揃った」判定で終了する回（猶予切れ／12手見切りの両方）は、
   // 遅れて届いた手の一部が適用済みだったり未着だったりして、追跡状態
   // （cubeState）が実物（揃っている）からズレたまま残る。3D表示が崩れた
@@ -1088,8 +1248,13 @@ function finalizeSolve(fallbackTimeSec, fromVerdict = false) {
     result.cleanedTimeline,
     result.cfop,
     rawMovesSnapshot,
-    { hadMoveGap: solveHadGap, recoveredMoves: solveRecoveredMoves, sliceFusions: result.sliceFusions, tailRecoveredMoves: result.tailRecoveredMoves || 0, inspectionTime: solveInspectionTime }
+    { hadMoveGap: solveHadGap, recoveredMoves: solveRecoveredMoves, sliceFusions: result.sliceFusions, tailRecoveredMoves: result.tailRecoveredMoves || 0, inspectionTime: solveInspectionTime, freeScramble: freeSolveActive }
   );
+
+  if (freeSolveActive) {
+    freeSolveActive = false;
+    if (freeInspectionBtn) freeInspectionBtn.textContent = 'インスペクション開始';
+  }
 
   // 記録された手を再生しても完成しない場合は、誤った分割を出さず「分析不可」と表示する
   if (lastSolveData && lastSolveData.isSolvedComplete === false) {
@@ -1150,6 +1315,7 @@ function handleFaceletsEvent(event) {
     // ズレを検知：記録には触らず、表示状態だけ実状態に同期する
     solveHadGap = true;
     cubeState.set(realState);
+    noteJournalSync();
     if (typeof event.serial === 'number') lastMoveSerial = event.serial;
     timerCube3D.finishAnimationNow(cubeState);
   } else if (appState === 'SOLVED') {
@@ -1159,12 +1325,20 @@ function handleFaceletsEvent(event) {
     // しないよう、手が止まっているときだけ反映する
     if (performance.now() - lastMoveArrivalMs > 150 && !statesEqual(realState, cubeState)) {
       cubeState.set(realState);
+      noteJournalSync();
+      timerCube3D.finishAnimationNow(cubeState);
+    }
+  } else if (freeScrambleEnabled && appState === 'READY') {
+    // フリーのインスペクション中は照合で状態遷移させない（表示の同期のみ）
+    if (!statesEqual(realState, cubeState)) {
+      cubeState.set(realState);
       timerCube3D.finishAnimationNow(cubeState);
     }
   } else if (appState === 'SCRAMBLE' || appState === 'READY') {
     // スクランブル中に手が欠けていた場合は、実状態に同期して照合し直す
     if (!statesEqual(realState, cubeState)) {
       cubeState.set(realState);
+      noteJournalSync();
       let matchedIdx = -1;
       for (let i = expectedStates.length - 1; i >= 0; i--) {
         if (statesEqual(cubeState, expectedStates[i])) { matchedIdx = i; break; }
@@ -1209,6 +1383,9 @@ resetBtn.addEventListener('click', async () => {
   solvedVerdictSerial = null;
   readySerial = null;
   resetCubeState();
+  moveJournal = [];
+  lastSolvedJournalIdx = 0;
+  journalBroken = false;
   // 表示中のスクランブルは変えず、揃った状態を起点に照合を作り直す
   generateNewScramble(true);
 });
@@ -1360,6 +1537,16 @@ function updateDeviceInfo() {
 
 // 接続が確立した後の共通処理（通常接続・クイック接続の両方から使う）
 function attachCubeConnection() {
+  // 接続時点の形は作り方が分からないので、フリー用の経路は「不明」から
+  // 始める（揃った状態を一度観測すればそこが起点になる）
+  moveJournal = [];
+  if (isCubeSolvedArray(cubeState)) {
+    lastSolvedJournalIdx = 0;
+    journalBroken = false;
+  } else {
+    lastSolvedJournalIdx = -1;
+    journalBroken = true;
+  }
   updateStatus(`接続済: ${cubeConnection.deviceName || 'GAN'}`, 'connected');
   connectBtn.textContent = '切断';
   connectBtn.classList.add('btn-disconnect');

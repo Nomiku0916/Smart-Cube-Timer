@@ -206,6 +206,17 @@
       flex: 1;
     }
 
+    .free-badge {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 7px;
+      font-size: 0.68rem;
+      font-weight: bold;
+      color: var(--success-color);
+      border: 1px solid var(--success-color);
+      border-radius: 8px;
+    }
+
     .status-connected { border-color: var(--success-color); color: var(--success-color); }
     .status-connecting { border-color: var(--warning-color); color: var(--warning-color); }
     .status-error { border-color: var(--error-color); color: var(--error-color); }
@@ -1591,6 +1602,13 @@
           <option value="0">なし</option>
         </select>
       </div>
+      <div class="menu-setting" id="free-scramble-row">
+        <span>スクランブル方式</span>
+        <select id="free-scramble-select">
+          <option value="0">通常</option>
+          <option value="1">フリー</option>
+        </select>
+      </div>
       <div class="menu-info" id="device-info" style="display:none;"></div>
     </div>
     <input type="file" id="import-file-input" accept=".json,application/json" style="display:none;">
@@ -1643,6 +1661,7 @@
         <button id="replay-start-btn" class="btn-replay-start">▶ リプレイ</button>
         <button id="delete-last-btn" class="btn-delete-last">🗑 削除</button>
         <button id="next-scramble-btn" class="btn-next">次のスクランブル</button>
+        <button id="free-inspection-btn" class="btn-next" style="display:none;">インスペクション開始</button>
       </div>
     </div>
   </div>
