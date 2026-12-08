@@ -640,6 +640,15 @@
 
     .btn-next:active { background-color: #3c3c3c; }
 
+    /* フリーの開始ボタン：揃うまで2手以内の形ではブラックアウト */
+    #free-inspection-btn:disabled {
+      background-color: #101010;
+      color: #4a4a4a;
+      border-color: #262626;
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
     .btn-replay-start {
       flex: 1;
       padding: 10px 6px;

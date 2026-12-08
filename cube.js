@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.12.08.2';
+const APP_VERSION = '2026.12.08.3';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -425,6 +425,31 @@ function updateFreeModeUI() {
   if (nextScrambleBtn) nextScrambleBtn.style.display = freeScrambleEnabled ? 'none' : '';
 }
 
+// インスペクション開始ボタンのブラックアウト管理。揃うまで2手
+// 以内の形では押せなくする（注意書きは出さない）。READY中はボタン
+// が「やめる」なので常に押せる。キューブの状態は手のたびに変わる
+// ので、フリーモードの間だけ短い間隔で見直す
+let freeBtnTimerId = null;
+function updateFreeInspectionBtn() {
+  if (typeof freeInspectionBtn === 'undefined' || !freeInspectionBtn) return;
+  if (!freeScrambleEnabled) return;
+  const cancelMode = appState === 'READY' && freeSolveActive;
+  freeInspectionBtn.disabled = !cancelMode && isWithinTwoMovesOfSolved(cubeState);
+}
+
+function startFreeBtnWatch() {
+  if (freeBtnTimerId) return;
+  updateFreeInspectionBtn();
+  freeBtnTimerId = setInterval(updateFreeInspectionBtn, 150);
+}
+
+function stopFreeBtnWatch() {
+  if (freeBtnTimerId) { clearInterval(freeBtnTimerId); freeBtnTimerId = null; }
+  if (typeof freeInspectionBtn !== 'undefined' && freeInspectionBtn) {
+    freeInspectionBtn.disabled = false;
+  }
+}
+
 function renderFreeScramble() {
   scrambleMovesEl.innerHTML = '';
   const span = document.createElement('span');
@@ -448,6 +473,7 @@ function enterFreeMode() {
   renderFreeScramble();
   updateFreeModeUI();
   ensureFreeSolver();
+  startFreeBtnWatch();
 }
 
 function applyFreeScrambleSetting(enabled) {
@@ -460,6 +486,7 @@ function applyFreeScrambleSetting(enabled) {
       enterFreeMode();
     }
   } else {
+    stopFreeBtnWatch();
     if (appState === 'FREE' || (appState === 'READY' && freeSolveActive)) {
       freeSolveActive = false;
       generateNewScramble();
@@ -494,10 +521,9 @@ if (typeof freeInspectionBtn !== 'undefined' && freeInspectionBtn) {
       updateStatus('開始時の形を記録できないため始められません。一度揃えてから崩してください', 'error');
       return;
     }
-    if (isWithinTwoMovesOfSolved(cubeState)) {
-      updateStatus('揃うまで2手以内の形からはスタートできません', 'error');
-      return;
-    }
+    // 揃うまで2手以内の形ではボタンがブラックアウトして押せない。
+    // 状態が変わった直後などのための無言の安全弁
+    if (isWithinTwoMovesOfSolved(cubeState)) return;
     // 開始時の形を作る手列を、このソルブのスクランブルとして記録
     // する（ソルバーが使えれば約22手に短縮される。分析・リプレイ・
     // 再解析が通常ソルブと全く同じに回る）
@@ -1431,6 +1457,14 @@ function handleFaceletsEvent(event) {
     // フリーのインスペクション中は照合で状態遷移させない（表示の同期のみ）
     if (!statesEqual(realState, cubeState)) {
       cubeState.set(realState);
+      timerCube3D.finishAnimationNow(cubeState);
+    }
+  } else if (appState === 'FREE') {
+    // フリー待機中も、手が止まっているときは実状態へ同期する
+    // （取りこぼしの検知と、経路の起点・2手判定の正確さのため）
+    if (performance.now() - lastMoveArrivalMs > 150 && !statesEqual(realState, cubeState)) {
+      cubeState.set(realState);
+      noteJournalSync();
       timerCube3D.finishAnimationNow(cubeState);
     }
   } else if (appState === 'SCRAMBLE' || appState === 'READY') {
