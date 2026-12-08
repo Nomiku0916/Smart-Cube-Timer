@@ -125,7 +125,7 @@ check('フリー待機に入るとソルバー準備が始まる',
   flatSrc.includes('updateFreeModeUI();\n  ensureFreeSolver();'));
 check('開始ボタンで computeFreeScramble が使われる',
   flatSrc.includes('scrambleMoves = computeFreeScramble(path, cubeState);'));
-check('APP_VERSION は現行版', flatSrc.includes("const APP_VERSION = '2026.12.08.2';"));
+check('APP_VERSION は現行版', flatSrc.includes("const APP_VERSION = '2026.12.08.3';"));
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

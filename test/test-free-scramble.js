@@ -108,13 +108,52 @@ check('フリーのREADYでは照合で状態遷移しない',
   cubeSrc.includes("freeScrambleEnabled && appState === 'READY'"));
 check('記録に freeScramble フラグが付く',
   cubeSrc.includes('freeScramble: freeSolveActive'));
-check('2手以内の開始不可メッセージがある',
-  cubeSrc.includes('揃うまで2手以内の形からはスタートできません'));
+check('2手以内の注意書きは出さない（ブラックアウト方式）',
+  !cubeSrc.includes('揃うまで2手以内の形からはスタートできません') &&
+  cubeSrc.includes('freeInspectionBtn.disabled = !cancelMode && isWithinTwoMovesOfSolved(cubeState);'));
 check('経路不明時の案内メッセージがある',
   cubeSrc.includes('開始時の形を記録できないため始められません'));
 check('履歴にフリーバッジが出る',
   statsSrc.includes("item.freeScramble ? '<span class=\"free-badge\">フリー</span>'"));
-check('APP_VERSION は現行版', cubeSrc.includes("const APP_VERSION = '2026.12.08.2';"));
+check('APP_VERSION は現行版', cubeSrc.includes("const APP_VERSION = '2026.12.08.3';"));
+
+// ---------- ボタンのブラックアウト ----------
+const flatCube = cubeSrc.replace(/\r\n/g, '\n');
+const btnMatch = flatCube.match(/function updateFreeInspectionBtn\(\) \{[\s\S]*?\n\}/);
+check('updateFreeInspectionBtn がある', !!btnMatch);
+const fakeBtn = { disabled: false };
+const btnApi = new Function('applyMoveToArray', 'isCubeSolvedArray', 'cubeState', 'freeInspectionBtn',
+  'let freeScrambleEnabled = true;\nlet appState = \'FREE\';\n' +
+  sectionSrc.replace(/\r\n/g, '\n') + '\n' + (btnMatch ? btnMatch[0] : '') +
+  '\nreturn { updateFreeInspectionBtn,' +
+  ' setAppState: (v) => { appState = v; },' +
+  ' setFreeSolveActive: (v) => { freeSolveActive = v; } };'
+)(engine.applyMoveToArray, engine.isCubeSolvedArray, cubeState, fakeBtn);
+
+engine.resetStateArray(cubeState);
+btnApi.updateFreeInspectionBtn();
+check('揃った状態ではボタンがブラックアウトする', fakeBtn.disabled === true);
+
+cubeState.set(stateAfter(['R', 'U', 'F']));
+btnApi.updateFreeInspectionBtn();
+check('3手以上崩れていれば押せる', fakeBtn.disabled === false);
+
+cubeState.set(stateAfter(['R', 'U']));
+btnApi.updateFreeInspectionBtn();
+check('2手で揃う形ではブラックアウトする', fakeBtn.disabled === true);
+
+engine.resetStateArray(cubeState);
+btnApi.setAppState('READY');
+btnApi.setFreeSolveActive(true);
+btnApi.updateFreeInspectionBtn();
+check('フリーのREADY中（やめるボタン）は揃っていても押せる', fakeBtn.disabled === false);
+btnApi.setFreeSolveActive(false);
+btnApi.setAppState('FREE');
+
+check('ブラックアウトの見た目（:disabled）が定義されている',
+  indexSrc.includes('#free-inspection-btn:disabled'));
+check('ボタンの見直しが定期的に走る',
+  cubeSrc.includes('freeBtnTimerId = setInterval(updateFreeInspectionBtn, 150);'));
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);
