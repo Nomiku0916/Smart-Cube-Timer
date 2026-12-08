@@ -114,7 +114,7 @@ check('経路不明時の案内メッセージがある',
   cubeSrc.includes('開始時の形を記録できないため始められません'));
 check('履歴にフリーバッジが出る',
   statsSrc.includes("item.freeScramble ? '<span class=\"free-badge\">フリー</span>'"));
-check('APP_VERSION は現行版', cubeSrc.includes("const APP_VERSION = '2026.12.08.1';"));
+check('APP_VERSION は現行版', cubeSrc.includes("const APP_VERSION = '2026.12.08.2';"));
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);
