@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.12.08.1';
+const APP_VERSION = '2026.12.08.2';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -122,6 +122,103 @@ function isWithinTwoMovesOfSolved(state) {
     }
   }
   return false;
+}
+
+// フリー用のスクランブル短縮ソルバー（Kociemba法）。cube-solver を
+// esm.sh から動的 import する。読み込みや初期化に失敗してもアプリは
+// 手列の簡約版でそのまま動く（フォールバック）ので、必須の読み込み
+// （gan-web-bluetooth）とは違い、失敗が全体に響かない形にしてある
+let freeSolverLib = null;
+let freeSolverReady = false;
+let freeSolverLoading = false;
+
+function ensureFreeSolver() {
+  if (freeSolverReady || freeSolverLoading) return;
+  freeSolverLoading = true;
+  (async () => {
+    try {
+      if (!freeSolverLib) {
+        const mod = await import('https://esm.sh/cube-solver@2.4.1');
+        freeSolverLib = mod.default || mod;
+      }
+      // 初期化（表の生成）は数秒かかる重い処理なので、応答を固めない
+      // ようアイドル時間に回す。間に合わないソルブは簡約版で記録される
+      const runInit = () => {
+        try { freeSolverLib.initialize('kociemba'); freeSolverReady = true; }
+        catch (e) {}
+        freeSolverLoading = false;
+      };
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(runInit, { timeout: 10000 });
+      } else {
+        setTimeout(runInit, 300);
+      }
+    } catch (e) {
+      freeSolverLoading = false;
+    }
+  })();
+}
+
+// 手列の簡約：隣り合う同面の手をまとめる（U U' は消去、U U は U2）。
+// 回転・スライス・ワイドも同じ書式なのでそのまま扱える
+function simplifyMoveList(moves) {
+  const quarter = (m) => m.endsWith('2') ? 2 : m.endsWith("'") ? 3 : 1;
+  const toMove = (face, t) => t === 2 ? face + '2' : t === 3 ? face + "'" : face;
+  let toks = moves.map((m) => ({ face: m[0], t: quarter(m) }));
+  let prevLen = -1;
+  while (toks.length !== prevLen) {
+    prevLen = toks.length;
+    const out = [];
+    for (const tk of toks) {
+      const last = out[out.length - 1];
+      if (last && last.face === tk.face) {
+        last.t = (last.t + tk.t) % 4;
+        if (last.t === 0) out.pop();
+      } else {
+        out.push({ face: tk.face, t: tk.t });
+      }
+    }
+    toks = out;
+  }
+  return toks.map((tk) => toMove(tk.face, tk.t));
+}
+
+// 手列の逆手順（「その形を作る手順」と「その形を揃える手順」の変換）
+function invertMoveList(moves) {
+  const inv = [];
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const m = moves[i];
+    if (m.endsWith('2')) inv.push(m);
+    else if (m.endsWith("'")) inv.push(m.slice(0, -1));
+    else inv.push(m + "'");
+  }
+  return inv;
+}
+
+// フリーの開始スクランブルを決める。基本は手列の簡約版。ソルバーの
+// 準備ができていて、手列が面の手だけなら、Kociemba法で約22手の
+// 解法を求め、その逆手順（＝その形を作る手順）にする。どちらも
+// 「揃った状態へ適用すると開始時の形になる」ことを実エンジンで
+// 照合し、合わない場合は元の手列に倒す（記録が壊れないための安全弁）
+function computeFreeScramble(pathMoves, startState) {
+  const fallback = simplifyMoveList(pathMoves);
+  const verify = (moves) => {
+    const st = new Uint8Array(54);
+    resetStateArray(st);
+    for (const m of moves) applyMoveToArray(st, m);
+    return statesEqual(st, startState);
+  };
+  if (freeSolverReady && freeSolverLib &&
+      fallback.every((m) => /^[UDFBRL][2']?$/.test(m))) {
+    try {
+      const solution = freeSolverLib.solve(fallback.join(' '), 'kociemba');
+      const candidate = invertMoveList(solution.split(' ').filter(Boolean));
+      if (candidate.length > 0 && candidate.length < fallback.length && verify(candidate)) {
+        return candidate;
+      }
+    } catch (e) {}
+  }
+  return verify(fallback) ? fallback : pathMoves.slice();
 }
 let solveTimeline = [];
 let lastSolveData = null;
@@ -350,6 +447,7 @@ function enterFreeMode() {
   setAppState('FREE');
   renderFreeScramble();
   updateFreeModeUI();
+  ensureFreeSolver();
 }
 
 function applyFreeScrambleSetting(enabled) {
@@ -400,9 +498,10 @@ if (typeof freeInspectionBtn !== 'undefined' && freeInspectionBtn) {
       updateStatus('揃うまで2手以内の形からはスタートできません', 'error');
       return;
     }
-    // この手列をこのソルブのスクランブルとして記録する（分析・
-    // リプレイ・再解析が通常ソルブと全く同じに回る）
-    scrambleMoves = path.slice();
+    // 開始時の形を作る手列を、このソルブのスクランブルとして記録
+    // する（ソルバーが使えれば約22手に短縮される。分析・リプレイ・
+    // 再解析が通常ソルブと全く同じに回る）
+    scrambleMoves = computeFreeScramble(path, cubeState);
     freeSolveActive = true;
     readySerial = lastMoveSerial >= 0 ? lastMoveSerial : null;
     freeInspectionBtn.textContent = 'やめる';
