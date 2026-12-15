@@ -115,7 +115,7 @@ check('経路不明時の案内メッセージがある',
   cubeSrc.includes('開始時の形を記録できないため始められません'));
 check('履歴にフリーバッジが出る',
   statsSrc.includes("item.freeScramble ? '<span class=\"free-badge\">フリー</span>'"));
-check('APP_VERSION は現行版', cubeSrc.includes("const APP_VERSION = '2026.12.08.3';"));
+check('APP_VERSION は現行版', cubeSrc.includes("const APP_VERSION = '2026.12.15.1';"));
 
 // ---------- ボタンのブラックアウト ----------
 const flatCube = cubeSrc.replace(/\r\n/g, '\n');
