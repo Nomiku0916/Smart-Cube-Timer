@@ -6,7 +6,7 @@ window.App = window.App || {};
 // 更新のたびに上げ、画面上部と各ソルブの記録（appVersion）に残すことで、
 // 「いま動いているのがどの版か」をスクショとバックアップの両方で
 // 確認できるようにする
-const APP_VERSION = '2026.12.08.3';
+const APP_VERSION = '2026.12.15.1';
 
 // DOM要素
 const statusBox = document.getElementById('status-box');
@@ -124,39 +124,90 @@ function isWithinTwoMovesOfSolved(state) {
   return false;
 }
 
-// フリー用のスクランブル短縮ソルバー（Kociemba法）。cube-solver を
-// esm.sh から動的 import する。読み込みや初期化に失敗してもアプリは
-// 手列の簡約版でそのまま動く（フォールバック）ので、必須の読み込み
-// （gan-web-bluetooth）とは違い、失敗が全体に響かない形にしてある
-let freeSolverLib = null;
+// フリー用のスクランブル短縮ソルバー（Kociemba法）。cube-solver の
+// 初期化（表の生成に数秒・約24MB）と解法計算は画面の処理を止める
+// ので、Web Worker（裏側の別スレッド）で回す。読み込みや初期化に
+// 失敗しても、アプリは手列の簡約版でそのまま動く（フォールバック）
+const FREE_SOLVER_WORKER_SRC = `
+import cubeSolver from 'https://esm.sh/cube-solver@2.4.1';
+let ready = false;
+self.onmessage = (e) => {
+  const msg = e.data || {};
+  try {
+    if (msg.type === 'init') {
+      cubeSolver.initialize('kociemba');
+      ready = true;
+      self.postMessage({ type: 'ready' });
+    } else if (msg.type === 'solve') {
+      if (!ready) { cubeSolver.initialize('kociemba'); ready = true; }
+      const solution = cubeSolver.solve(msg.scramble, 'kociemba');
+      self.postMessage({ type: 'solution', id: msg.id, solution });
+    }
+  } catch (err) {
+    self.postMessage({ type: 'error', id: msg.id, message: String((err && err.message) || err) });
+  }
+};
+`;
+
+let freeSolverWorker = null;
 let freeSolverReady = false;
-let freeSolverLoading = false;
+let freeSolverSeq = 0;
+const freeSolverPending = new Map(); // id -> resolve
 
 function ensureFreeSolver() {
-  if (freeSolverReady || freeSolverLoading) return;
-  freeSolverLoading = true;
-  (async () => {
-    try {
-      if (!freeSolverLib) {
-        const mod = await import('https://esm.sh/cube-solver@2.4.1');
-        freeSolverLib = mod.default || mod;
+  if (freeSolverWorker || typeof Worker === 'undefined') return;
+  try {
+    const url = URL.createObjectURL(new Blob([FREE_SOLVER_WORKER_SRC], { type: 'text/javascript' }));
+    freeSolverWorker = new Worker(url, { type: 'module' });
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    freeSolverWorker = null;
+    return;
+  }
+  freeSolverWorker.onmessage = (e) => {
+    const msg = e.data || {};
+    if (msg.type === 'ready') {
+      freeSolverReady = true;
+    } else if (msg.type === 'solution' || msg.type === 'error') {
+      const resolve = freeSolverPending.get(msg.id);
+      if (resolve) {
+        freeSolverPending.delete(msg.id);
+        resolve(msg.type === 'solution' ? msg.solution : null);
+      } else if (msg.type === 'error') {
+        // 初期化の失敗：ワーカーごと畳んで簡約版運用にする
+        stopFreeSolver();
       }
-      // 初期化（表の生成）は数秒かかる重い処理なので、応答を固めない
-      // ようアイドル時間に回す。間に合わないソルブは簡約版で記録される
-      const runInit = () => {
-        try { freeSolverLib.initialize('kociemba'); freeSolverReady = true; }
-        catch (e) {}
-        freeSolverLoading = false;
-      };
-      if (typeof requestIdleCallback === 'function') {
-        requestIdleCallback(runInit, { timeout: 10000 });
-      } else {
-        setTimeout(runInit, 300);
-      }
-    } catch (e) {
-      freeSolverLoading = false;
     }
-  })();
+  };
+  freeSolverWorker.onerror = () => stopFreeSolver();
+  freeSolverWorker.postMessage({ type: 'init' });
+}
+
+// ワーカーを終了してメモリ（表）を解放する。通常モードへ戻した
+// ときと、ワーカーが落ちたときに呼ぶ
+function stopFreeSolver() {
+  if (freeSolverWorker) {
+    try { freeSolverWorker.terminate(); } catch (e) {}
+    freeSolverWorker = null;
+  }
+  freeSolverReady = false;
+  for (const resolve of freeSolverPending.values()) resolve(null);
+  freeSolverPending.clear();
+}
+
+// ワーカーへ解法を求める（未準備・失敗なら null）
+function requestFreeSolution(scrambleStr) {
+  if (!freeSolverWorker || !freeSolverReady) return Promise.resolve(null);
+  const id = ++freeSolverSeq;
+  return new Promise((resolve) => {
+    freeSolverPending.set(id, resolve);
+    try {
+      freeSolverWorker.postMessage({ type: 'solve', id, scramble: scrambleStr });
+    } catch (e) {
+      freeSolverPending.delete(id);
+      resolve(null);
+    }
+  });
 }
 
 // 手列の簡約：隣り合う同面の手をまとめる（U U' は消去、U U は U2）。
@@ -195,30 +246,38 @@ function invertMoveList(moves) {
   return inv;
 }
 
-// フリーの開始スクランブルを決める。基本は手列の簡約版。ソルバーの
-// 準備ができていて、手列が面の手だけなら、Kociemba法で約22手の
-// 解法を求め、その逆手順（＝その形を作る手順）にする。どちらも
-// 「揃った状態へ適用すると開始時の形になる」ことを実エンジンで
-// 照合し、合わない場合は元の手列に倒す（記録が壊れないための安全弁）
-function computeFreeScramble(pathMoves, startState) {
+// その手列が「揃った状態から開始時の形を作る」か実エンジンで照合
+function verifyFreeScramble(moves, startState) {
+  const st = new Uint8Array(54);
+  resetStateArray(st);
+  for (const m of moves) applyMoveToArray(st, m);
+  return statesEqual(st, startState);
+}
+
+// 記録用スクランブルの初期値：手列の簡約版（照合に失敗したら元の
+// 手列）。ボタン押下時に即座に置き、ソルバーの短縮は後から差し替える
+function prepareFreeScramble(pathMoves, startState) {
   const fallback = simplifyMoveList(pathMoves);
-  const verify = (moves) => {
-    const st = new Uint8Array(54);
-    resetStateArray(st);
-    for (const m of moves) applyMoveToArray(st, m);
-    return statesEqual(st, startState);
-  };
-  if (freeSolverReady && freeSolverLib &&
-      fallback.every((m) => /^[UDFBRL][2']?$/.test(m))) {
-    try {
-      const solution = freeSolverLib.solve(fallback.join(' '), 'kociemba');
-      const candidate = invertMoveList(solution.split(' ').filter(Boolean));
-      if (candidate.length > 0 && candidate.length < fallback.length && verify(candidate)) {
-        return candidate;
-      }
-    } catch (e) {}
-  }
-  return verify(fallback) ? fallback : pathMoves.slice();
+  return verifyFreeScramble(fallback, startState) ? fallback : pathMoves.slice();
+}
+
+let freeScrambleSeq = 0;
+// ソルバー（ワーカー）で約22手に短縮できたら、記録用スクランブルを
+// 差し替える。差し替えは「このソルブのもの」である場合だけ行う
+// （やめて押し直した・ソルブが終わった後の遅い返事は捨てる）
+function refineFreeScramble(fallback, startState) {
+  const token = ++freeScrambleSeq;
+  if (!freeSolverReady) { ensureFreeSolver(); return; }
+  if (!fallback.every((m) => /^[UDFBRL][2']?$/.test(m))) return;
+  requestFreeSolution(fallback.join(' ')).then((solution) => {
+    if (!solution) return;
+    if (token !== freeScrambleSeq || !freeSolveActive) return;
+    const candidate = invertMoveList(solution.split(' ').filter(Boolean));
+    if (candidate.length > 0 && candidate.length < fallback.length &&
+        verifyFreeScramble(candidate, startState)) {
+      scrambleMoves = candidate;
+    }
+  }).catch(() => {});
 }
 let solveTimeline = [];
 let lastSolveData = null;
@@ -487,6 +546,7 @@ function applyFreeScrambleSetting(enabled) {
     }
   } else {
     stopFreeBtnWatch();
+    stopFreeSolver();
     if (appState === 'FREE' || (appState === 'READY' && freeSolveActive)) {
       freeSolveActive = false;
       generateNewScramble();
@@ -525,13 +585,16 @@ if (typeof freeInspectionBtn !== 'undefined' && freeInspectionBtn) {
     // 状態が変わった直後などのための無言の安全弁
     if (isWithinTwoMovesOfSolved(cubeState)) return;
     // 開始時の形を作る手列を、このソルブのスクランブルとして記録
-    // する（ソルバーが使えれば約22手に短縮される。分析・リプレイ・
+    // する。まず簡約版を置いて即インスペクションに入り、ソルバー
+    // （ワーカー）の短縮が届いたら差し替える（分析・リプレイ・
     // 再解析が通常ソルブと全く同じに回る）
-    scrambleMoves = computeFreeScramble(path, cubeState);
+    const startStateSnapshot = new Uint8Array(cubeState);
+    scrambleMoves = prepareFreeScramble(path, startStateSnapshot);
     freeSolveActive = true;
     readySerial = lastMoveSerial >= 0 ? lastMoveSerial : null;
     freeInspectionBtn.textContent = 'やめる';
     setAppState('READY');
+    refineFreeScramble(scrambleMoves, startStateSnapshot);
   });
 }
 
